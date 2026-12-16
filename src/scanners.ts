@@ -1,5 +1,6 @@
 import { execSync } from "node:child_process";
 import { TaskItem } from "./types.js";
+import { GitManager } from "./git.js";
 
 export interface NpmAuditVulnerability {
   name: string;
@@ -76,27 +77,48 @@ export class Scanners {
   /**
    * Run flaky test detector: run test suite N iterations (e.g. 5 times) and detect failures.
    */
-  public runFlakyTestDetector(targetRepoPath: string, testCommand: string = "npm test", iterations: number = 5): { testName: string; passRate: number }[] {
+  public runFlakyTestDetector(targetRepoPath: string, testCommand: string = "npm test", iterations: number = 20): { testName: string; passRate: number }[] {
     const resultsMap: Record<string, { passes: number; total: number }> = {};
+    const failingTestsSet = new Set<string>();
 
     for (let i = 0; i < iterations; i++) {
       try {
-        execSync(testCommand, { cwd: targetRepoPath, stdio: "pipe" });
+        execSync(testCommand, { cwd: targetRepoPath, stdio: "pipe", env: GitManager.getSanitizedEnv() });
         const key = "suite-overall";
         if (!resultsMap[key]) resultsMap[key] = { passes: 0, total: 0 };
         resultsMap[key].passes++;
         resultsMap[key].total++;
-      } catch {
+      } catch (err: any) {
         const key = "suite-overall";
         if (!resultsMap[key]) resultsMap[key] = { passes: 0, total: 0 };
         resultsMap[key].total++;
+
+        // Capture failing test names if test output contains test names
+        const stdout = err.stdout?.toString() || "";
+        const stderr = err.stderr?.toString() || "";
+        const combined = stdout + "\n" + stderr;
+        // Parse common test failure patterns (e.g. mocha/jest/node test failing lines)
+        const lines = combined.split("\n");
+        for (const line of lines) {
+          if (line.includes("✖") || line.includes("FAIL") || line.includes("not ok")) {
+            failingTestsSet.add(line.trim());
+          }
+        }
       }
     }
 
-    return Object.entries(resultsMap).map(([testName, stats]) => ({
+    const results = Object.entries(resultsMap).map(([testName, stats]) => ({
       testName,
       passRate: stats.passes / stats.total,
     }));
+
+    if (failingTestsSet.size > 0) {
+      for (const failTest of failingTestsSet) {
+        results.push({ testName: failTest, passRate: 0 });
+      }
+    }
+
+    return results;
   }
 
   /**

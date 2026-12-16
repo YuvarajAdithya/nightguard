@@ -46,6 +46,11 @@ export class StateManager {
     };
   }
 
+  public setStatus(status: "RUNNING" | "COMPLETED" | "FAILED"): void {
+    this.state.status = status;
+    this.saveState();
+  }
+
   public getState(): RunState {
     return JSON.parse(JSON.stringify(this.state));
   }

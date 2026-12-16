@@ -3,6 +3,28 @@ import { StateManager } from "./state.js";
 import fs from "node:fs";
 import path from "node:path";
 
+// 2. At startup in src/cli.ts, parse local .env (if present) into process.env without overwriting existing env vars.
+function loadEnv() {
+  const envPath = path.resolve(".env");
+  if (fs.existsSync(envPath)) {
+    try {
+      const lines = fs.readFileSync(envPath, "utf8").split("\n");
+      for (const l of lines) {
+        const parts = l.split("=");
+        if (parts.length >= 2 && !l.trim().startsWith("#")) {
+          const k = parts[0].trim();
+          const v = parts.slice(1).join("=").trim().replace(/^['\"]|['\"]$/g, "");
+          if (k && process.env[k] === undefined) {
+            process.env[k] = v;
+          }
+        }
+      }
+    } catch {}
+  }
+}
+
+loadEnv();
+
 const args = process.argv.slice(2);
 const command = args[0];
 

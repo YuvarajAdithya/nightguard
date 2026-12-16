@@ -108,5 +108,7 @@ export interface MorningReport {
   tasksCompleted: number;
   tasksFailed: number;
   usdSpent: number;
+  resumeCount: number;
+  escalatedTasks: string[];
   events: ShiftLogEvent[];
 }

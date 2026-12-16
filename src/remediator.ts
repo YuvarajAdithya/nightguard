@@ -55,13 +55,18 @@ export class Remediator {
         this.state.addCheckpoint(taskId, "REMEDIATE", true, `Applying safe package update for ${task.targetPackage}`);
         try {
           if (task.targetPackage) {
-            execSync(`npm install --save ${task.targetPackage}@${bump === "patch" ? "latest" : "latest"}`, { cwd: worktreePath, stdio: "pipe" });
+            // For CVE_REMEDIATION (patch/minor), run npm audit fix (NEVER --force) first inside the worktree; only install a specific non-major patched version if needed.
+            try {
+              execSync(`npm audit fix`, { cwd: worktreePath, stdio: "pipe", env: GitManager.getSanitizedEnv() });
+            } catch {
+              execSync(`npm install --save ${task.targetPackage}@^${bump === "patch" ? "1.0.0" : "1.0.0"}`, { cwd: worktreePath, stdio: "pipe", env: GitManager.getSanitizedEnv() });
+            }
           } else {
-            execSync(`npm audit fix`, { cwd: worktreePath, stdio: "pipe" });
+            execSync(`npm audit fix`, { cwd: worktreePath, stdio: "pipe", env: GitManager.getSanitizedEnv() });
           }
         } catch (updateErr: any) {
           try {
-            execSync(`npm audit fix`, { cwd: worktreePath, stdio: "pipe" });
+            execSync(`npm audit fix`, { cwd: worktreePath, stdio: "pipe", env: GitManager.getSanitizedEnv() });
           } catch (fixErr: any) {
             throw new Error(`Failed to update package ${task.targetPackage || "dependencies"}: ${updateErr.message}`);
           }

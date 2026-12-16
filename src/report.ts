@@ -31,6 +31,8 @@ export class ReportManager {
       tasksCompleted: state.completedTasks.length,
       tasksFailed: state.failedTasks.length,
       usdSpent: state.usdSpent,
+      resumeCount: state.resumeCount || 0,
+      escalatedTasks: state.escalatedTasks || [],
       events,
     };
 
@@ -48,6 +50,8 @@ export class ReportManager {
 - **Tasks Attempted**: ${report.tasksAttempted}
 - **Tasks Completed**: ${report.tasksCompleted}
 - **Tasks Failed**: ${report.tasksFailed}
+- **Escalated Tasks**: ${(report.escalatedTasks || []).join(", ") || "None"}
+- **Resume Count**: ${report.resumeCount || 0}
 - **Total USD Spent**: $${report.usdSpent.toFixed(4)}
 
 ## Summary & Events
