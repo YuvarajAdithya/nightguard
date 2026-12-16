@@ -1,0 +1,11 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "shell|bash|exec",
+        "command": "bash ./scripts/audit-shell.sh",
+        "onFailure": "block"
+      }
+    ]
+  }
+}

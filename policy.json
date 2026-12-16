@@ -1,0 +1,28 @@
+{
+  "version": "1.0.0",
+  "concurrency": { "maxActiveTasks": 1, "isolatedWorktreePerTask": true },
+  "dependencies": {
+    "patch": "AUTO_REMEDIATE",
+    "minor": "AUTO_REMEDIATE_WITH_SOAK",
+    "major": "NEEDS_HUMAN",
+    "criticalCvePriority": true
+  },
+  "verification": {
+    "requireBuildPass": true,
+    "requireNoBaselineRegression": true,
+    "requireSonarQualityGatePass": true,
+    "flakeSoakIterations": 20,
+    "maxRetriesPerTask": 1
+  },
+  "guardrails": {
+    "allowMergeToMain": false,
+    "rejectOutOfScopeDiffs": true,
+    "rollbackOnFailure": true,
+    "maxRunUsd": 5.0
+  },
+  "rateLimit": {
+    "minDelayBetweenAiTasksMs": 20000,
+    "backoffSeconds": [15, 30, 60],
+    "fallbackModels": ["gemini-3.5-flash-lite", "gemini-3.8-flash", "groq/openai/gpt-oss-120b"]
+  }
+}
