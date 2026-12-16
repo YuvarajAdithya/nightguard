@@ -112,7 +112,10 @@ Provide a strict JSON response with no markdown formatting around it:
   "summary": "..."
 }`;
 
+        const usdBefore = this.omega.getUsdSpent();
         const aiResponse = await this.omega.invokeWithBackoff(prompt, "You are a precise autonomous code remediation agent returning strict JSON.");
+        const usdDelta = this.omega.getUsdSpent() - usdBefore;
+        if (usdDelta > 0) this.state.updateUsdSpent(usdDelta);
         
         let parsedAi: { filePath: string; updatedContent: string; summary: string };
         try {
