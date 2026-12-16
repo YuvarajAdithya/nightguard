@@ -84,8 +84,10 @@ export interface RunState {
   currentTaskId?: string;
   completedTasks: string[];
   failedTasks: string[];
+  escalatedTasks: string[];
   checkpoints: Record<string, StepCheckpoint[]>;
   usdSpent: number;
+  resumeCount: number;
 }
 
 export interface ShiftLogEvent {

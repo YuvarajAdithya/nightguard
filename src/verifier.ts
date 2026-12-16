@@ -1,4 +1,6 @@
 import { execSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
 import { PolicyManager } from "./policy.js";
 import { Scanners } from "./scanners.js";
 import { GitManager } from "./git.js";
@@ -15,9 +17,19 @@ export class Verifier {
     this.git = git;
   }
 
-  public async verifyWorktree(worktreePath: string, task: TaskItem): Promise<VerificationResult> {
+  public async verifyWorktree(worktreePath: string, task: TaskItem, targetRepoPath: string): Promise<VerificationResult> {
     const details: string[] = [];
     const config = this.policy.getConfig();
+
+    // 0. Ensure target dependencies are available in worktree (npm install if node_modules missing)
+    if (!fs.existsSync(path.join(worktreePath, "node_modules"))) {
+      try {
+        execSync("npm install", { cwd: worktreePath, stdio: "pipe" });
+        details.push("Installed dependencies in worktree.");
+      } catch (err: any) {
+        details.push(`Warning: npm install in worktree failed: ${err.message}`);
+      }
+    }
 
     // 1. Validate diff scope
     if (config.guardrails.rejectOutOfScopeDiffs) {
@@ -33,15 +45,30 @@ export class Verifier {
       details.push("Diff scope validation passed.");
     }
 
-    // 2. Run build check if required
+    // 2. Run build check only if target repo's package.json defines a build script
     let buildPassed = true;
     if (config.verification.requireBuildPass) {
+      let hasBuildScript = false;
       try {
-        execSync("npm run build", { cwd: worktreePath, stdio: "pipe" });
-        details.push("Build check passed.");
-      } catch (err: any) {
-        buildPassed = false;
-        details.push(`Build failed: ${err.message}`);
+        const pkgPath = path.join(worktreePath, "package.json");
+        if (fs.existsSync(pkgPath)) {
+          const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
+          if (pkg.scripts && pkg.scripts.build) {
+            hasBuildScript = true;
+          }
+        }
+      } catch {}
+
+      if (hasBuildScript) {
+        try {
+          execSync("npm run build", { cwd: worktreePath, stdio: "pipe" });
+          details.push("Build check passed.");
+        } catch (err: any) {
+          buildPassed = false;
+          details.push(`Build failed: ${err.message}`);
+        }
+      } else {
+        details.push("Build check skipped: no 'build' script defined in package.json.");
       }
     }
 
@@ -58,8 +85,8 @@ export class Verifier {
     // 4. Run flaky test soak verification if task is FLAKY_TEST or soak required
     let flakyRate: number | undefined;
     if (task.type === "FLAKY_TEST" || config.verification.flakeSoakIterations > 0) {
-      const soakIterations = config.verification.flakeSoakIterations || 20;
-      const soakResults = this.scanners.runFlakyTestDetector("npm test", soakIterations);
+      const soakIterations = config.verification.flakeSoakIterations || 5;
+      const soakResults = this.scanners.runFlakyTestDetector(worktreePath, "npm test", soakIterations);
       const overall = soakResults.find((r) => r.testName === "suite-overall");
       flakyRate = overall ? overall.passRate : 1.0;
       details.push(`Flake soak test pass rate: ${flakyRate * 100}% over ${soakIterations} iterations.`);

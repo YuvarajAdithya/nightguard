@@ -16,6 +16,13 @@ export class StateManager {
       try {
         const raw = fs.readFileSync(this.statePath, "utf8");
         this.state = JSON.parse(raw);
+        // Ensure escalatedTasks array exists for backward compatibility
+        if (!this.state.escalatedTasks) {
+          this.state.escalatedTasks = [];
+        }
+        if (!this.state.resumeCount) {
+          this.state.resumeCount = 0;
+        }
       } catch {
         this.state = this.createNewState(runId);
       }
@@ -32,13 +39,39 @@ export class StateManager {
       status: "RUNNING",
       completedTasks: [],
       failedTasks: [],
+      escalatedTasks: [],
       checkpoints: {},
       usdSpent: 0,
+      resumeCount: 0,
     };
   }
 
   public getState(): RunState {
-    return { ...this.state };
+    return JSON.parse(JSON.stringify(this.state));
+  }
+
+  public reloadState(): RunState {
+    if (fs.existsSync(this.statePath)) {
+      try {
+        const raw = fs.readFileSync(this.statePath, "utf8");
+        this.state = JSON.parse(raw);
+        if (!this.state.escalatedTasks) {
+          this.state.escalatedTasks = [];
+        }
+        if (!this.state.resumeCount) {
+          this.state.resumeCount = 0;
+        }
+      } catch {}
+    }
+    return this.getState();
+  }
+
+  public incrementResumeCount(): void {
+    if (this.state.resumeCount === undefined) {
+      this.state.resumeCount = 0;
+    }
+    this.state.resumeCount++;
+    this.saveState();
   }
 
   public saveState(): void {
@@ -56,7 +89,9 @@ export class StateManager {
       message,
       meta,
     };
-    fs.appendFileSync(this.logPath, JSON.stringify(event) + "\n", "utf8");
+    try {
+      fs.appendFileSync(this.logPath, JSON.stringify(event) + "\n", "utf8");
+    } catch {}
   }
 
   public addCheckpoint(taskId: string, step: StepName, success: boolean, message?: string): void {
@@ -84,6 +119,16 @@ export class StateManager {
   public failTask(taskId: string): void {
     if (!this.state.failedTasks.includes(taskId)) {
       this.state.failedTasks.push(taskId);
+    }
+    this.saveState();
+  }
+
+  public escalateTask(taskId: string): void {
+    if (!this.state.escalatedTasks) {
+      this.state.escalatedTasks = [];
+    }
+    if (!this.state.escalatedTasks.includes(taskId)) {
+      this.state.escalatedTasks.push(taskId);
     }
     this.saveState();
   }

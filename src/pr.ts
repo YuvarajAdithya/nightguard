@@ -36,7 +36,7 @@ ${verification.details.map((d) => `  - ${d}`).join("\n")}
 
     // Safety guard: NEVER merge to main, NEVER push to main/master
     try {
-      execSync(`git -C "${worktreePath}" push origin ${branchName}`, { stdio: "pipe" });
+      execSync(`git -C "${worktreePath}" push -u origin ${branchName}`, { stdio: "pipe" });
       const prOutput = execSync(`gh pr create --draft --title "${title}" --body "${body}" --head ${branchName}`, {
         cwd: worktreePath,
         encoding: "utf8",
@@ -46,7 +46,7 @@ ${verification.details.map((d) => `  - ${d}`).join("\n")}
       // Fallback or dry-run save if GitHub CLI not authenticated or offline
       const prBundlePath = path.join(this.prsDir, `${task.id}.md`);
       fs.writeFileSync(prBundlePath, body, "utf8");
-      return `FALLBACK: gh pr create failed (${err.message}), bundle saved to ${prBundlePath}`;
+      return `FALLBACK: gh pr create/push failed (${err.message}), bundle saved to ${prBundlePath}`;
     }
   }
 }

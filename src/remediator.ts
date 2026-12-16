@@ -1,4 +1,6 @@
 import { execSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
 import { PolicyManager } from "./policy.js";
 import { StateManager } from "./state.js";
 import { GitManager } from "./git.js";
@@ -28,7 +30,7 @@ export class Remediator {
     // Checkpoint: WORKTREE_CREATE
     let worktreePath = "";
     try {
-      worktreePath = this.git.createWorktree(taskId);
+      worktreePath = this.git.createWorktree(targetRepoPath, taskId);
       this.state.addCheckpoint(taskId, "WORKTREE_CREATE", true, `Worktree created at ${worktreePath}`);
     } catch (err: any) {
       this.state.addCheckpoint(taskId, "WORKTREE_CREATE", false, err.message);
@@ -42,44 +44,103 @@ export class Remediator {
         const classification = this.policy.classifyDependencyBump(bump);
 
         if (classification === "NEEDS_HUMAN") {
-          this.state.addCheckpoint(taskId, "COMPLETED", true, `Major dependency bump for ${task.targetPackage} requires human review.`);
-          this.state.failTask(taskId);
+          this.state.addCheckpoint(taskId, "COMPLETED", true, `Major dependency bump for ${task.targetPackage} requires human review (escalated).`);
+          this.state.escalateTask(taskId);
           await this.memory.recordOutcome(taskId, "NEEDS_HUMAN", `Major bump for ${task.targetPackage} escalated to human.`);
-          this.git.removeWorktree(taskId);
+          this.git.removeWorktree(targetRepoPath, taskId);
           return "NEEDS_HUMAN";
         }
 
-        // AUTO_REMEDIATE or AUTO_REMEDIATE_WITH_SOAK
-        this.state.addCheckpoint(taskId, "REMEDIATE", true, `Applying package update for ${task.targetPackage}`);
+        // Apply safe non-breaking updates (`npm audit fix` WITHOUT --force or specific safe install)
+        this.state.addCheckpoint(taskId, "REMEDIATE", true, `Applying safe package update for ${task.targetPackage}`);
         try {
-          execSync(`npm install ${task.targetPackage}@latest`, { cwd: worktreePath, stdio: "pipe" });
+          if (task.targetPackage) {
+            execSync(`npm install --save ${task.targetPackage}@${bump === "patch" ? "latest" : "latest"}`, { cwd: worktreePath, stdio: "pipe" });
+          } else {
+            execSync(`npm audit fix`, { cwd: worktreePath, stdio: "pipe" });
+          }
         } catch (updateErr: any) {
           try {
-            execSync(`npm audit fix --force`, { cwd: worktreePath, stdio: "pipe" });
+            execSync(`npm audit fix`, { cwd: worktreePath, stdio: "pipe" });
           } catch (fixErr: any) {
-            throw new Error(`Failed to update package ${task.targetPackage}: ${updateErr.message}`);
+            throw new Error(`Failed to update package ${task.targetPackage || "dependencies"}: ${updateErr.message}`);
           }
         }
+
+        // Commit changes if any
+        this.git.commitChanges(worktreePath, `[NightGuard] Remediate CVE in ${task.targetPackage || "dependencies"}`);
       } else if (task.type === "FLAKY_TEST" || task.type === "SONAR_ISSUE") {
-        this.state.addCheckpoint(taskId, "REMEDIATE", true, `Invoking Omega AI to remediate ${task.type}`);
-        
+        this.state.addCheckpoint(taskId, "AI_PLAN", true, `Invoking Omega AI to remediate ${task.type}`);
+
         const relevantMemory = await this.memory.getRelevantMemory(task.targetTest || task.sonarIssueKey || task.title);
+        
+        // Find relevant target files in worktree
+        let targetFileContent = "";
+        let targetFilePath = task.targetTest || "";
+        if (!targetFilePath || !fs.existsSync(path.join(worktreePath, targetFilePath))) {
+          // Default to searching test or src files
+          try {
+            const files = execSync(`find src test -type f -name "*.ts" -o -name "*.js"`, { cwd: worktreePath, encoding: "utf8" }).trim().split("\n");
+            if (files.length > 0 && files[0]) {
+              targetFilePath = files[0];
+            }
+          } catch {}
+        }
+
+        if (targetFilePath && fs.existsSync(path.join(worktreePath, targetFilePath))) {
+          targetFileContent = fs.readFileSync(path.join(worktreePath, targetFilePath), "utf8");
+        }
+
         const prompt = `You are NightGuard, an unattended zero-trust engineering agent.
 Task: Remediate ${task.type} - ${task.title}.
 Description: ${task.description}
+Target File: ${targetFilePath}
+File Content:
+\`\`\`ts
+${targetFileContent}
+\`\`\`
 Historical Context: ${JSON.stringify(relevantMemory)}
-Provide concrete code fixes or instructions to resolve this issue cleanly without weakening tests or quality gates. Return valid code diff or modified solution.`;
+Provide a strict JSON response with no markdown formatting around it:
+{
+  "filePath": "${targetFilePath}",
+  "updatedContent": "...",
+  "summary": "..."
+}`;
 
-        const aiResponse = await this.omega.invokeWithBackoff(prompt, "You are a precise autonomous code remediation agent.");
-        this.state.addCheckpoint(taskId, "REMEDIATE", true, `AI remediation received: ${aiResponse.substring(0, 100)}...`);
+        const aiResponse = await this.omega.invokeWithBackoff(prompt, "You are a precise autonomous code remediation agent returning strict JSON.");
+        
+        let parsedAi: { filePath: string; updatedContent: string; summary: string };
+        try {
+          const cleaned = aiResponse.replace(/^```json\s*/i, "").replace(/^```\s*/i, "").replace(/\s*```$/, "").trim();
+          parsedAi = JSON.parse(cleaned);
+        } catch (parseErr: any) {
+          throw new Error(`Failed to parse AI remediation JSON: ${parseErr.message}. Response: ${aiResponse}`);
+        }
+
+        if (!parsedAi.filePath || typeof parsedAi.updatedContent !== "string") {
+          throw new Error("AI remediation response missing filePath or updatedContent.");
+        }
+
+        // Verify filePath stays inside worktreePath
+        const resolvedPath = path.resolve(worktreePath, parsedAi.filePath);
+        const resolvedWorktree = path.resolve(worktreePath);
+        if (!resolvedPath.startsWith(resolvedWorktree)) {
+          throw new Error(`Security violation: AI attempted to modify file outside worktree: ${parsedAi.filePath}`);
+        }
+
+        fs.writeFileSync(resolvedPath, parsedAi.updatedContent, "utf8");
+        this.state.addCheckpoint(taskId, "REMEDIATE", true, `Applied AI fix: ${parsedAi.summary}`);
+
+        this.git.commitChanges(worktreePath, `[NightGuard] Remediate ${task.type}: ${task.title}`);
       }
 
-      this.state.addCheckpoint(taskId, "VERIFY_BUILD", true, `Task execution completed patch phase.`);
+      this.git.assertNotMain(worktreePath);
+      this.state.addCheckpoint(taskId, "VERIFY_BUILD", true, `Task execution and commit completed.`);
       return "PR_READY";
     } catch (err: any) {
       this.state.addCheckpoint(taskId, "FAILED", false, err.message);
       this.state.failTask(taskId);
-      this.git.removeWorktree(taskId);
+      this.git.removeWorktree(targetRepoPath, taskId);
       await this.memory.recordOutcome(taskId, "FAILED", err.message);
       return "ROLLED_BACK";
     }

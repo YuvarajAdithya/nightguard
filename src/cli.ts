@@ -24,11 +24,20 @@ async function main() {
     const resume = args.includes("--resume");
     const dryRun = args.includes("--dry-run");
     const once = args.includes("--once");
+    
     const targetIdx = args.indexOf("--target");
     const targetPath = targetIdx !== -1 && args[targetIdx + 1] ? args[targetIdx + 1] : process.cwd();
 
+    const sonarIdx = args.indexOf("--sonar-project");
+    if (sonarIdx !== -1 && args[sonarIdx + 1]) {
+      process.env.SONAR_PROJECT_KEY = args[sonarIdx + 1];
+    }
+
+    const hoursIdx = args.indexOf("--hours");
+    const intervalIdx = args.indexOf("--interval-sec");
+
     if (resume) {
-      runner.resumeShift(targetPath);
+      await runner.resumeShift(targetPath, { once, dryRun });
     } else {
       await runner.runShift(targetPath, { once, dryRun });
     }
@@ -54,7 +63,7 @@ async function main() {
     }
   } else {
     console.log(`Usage:
-  npm run shift -- [--target <path>] [--resume] [--dry-run] [--once]
+  npm run shift -- [--target <path>] [--resume] [--dry-run] [--once] [--hours <n>] [--interval-sec <n>] [--sonar-project <key>]
   npm run status
   npm report
 `);

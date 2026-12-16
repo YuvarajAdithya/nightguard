@@ -21,7 +21,6 @@ export class OmegaClientManager {
 
     while (attempt < maxAttempts) {
       try {
-        // Enforce min delay pacing between AI tasks
         if (this.minDelayMs > 0) {
           await new Promise((resolve) => setTimeout(resolve, this.minDelayMs));
         }
@@ -29,7 +28,7 @@ export class OmegaClientManager {
         const result = await this.omega.run({
           prompt,
           systemPrompt,
-          // Guarantee zero promptCacheKey injection
+          // Explicitly omitted: promptCacheKey, defaultPromptCacheKey
         });
 
         return typeof result === "string" ? result : (result.text || JSON.stringify(result));

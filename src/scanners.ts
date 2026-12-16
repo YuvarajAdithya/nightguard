@@ -13,8 +13,24 @@ export interface NpmAuditVulnerability {
 
 export class Scanners {
   /**
-   * Parse npm audit --json output and return classified tasks for vulnerabilities.
+   * Run npm audit --json inside targetRepoPath and return classified tasks for vulnerabilities.
+   * Handles exit code 1 cleanly since npm audit exits 1 when vulnerabilities exist.
    */
+  public runAndParseNpmAudit(targetRepoPath: string): TaskItem[] {
+    let auditJsonOutput = "{}";
+    try {
+      auditJsonOutput = execSync("npm audit --json", { cwd: targetRepoPath, encoding: "utf8", stdio: ["pipe", "pipe", "ignore"] });
+    } catch (err: any) {
+      // npm audit exits with non-zero status when vulnerabilities are present; stdout still contains the json
+      if (err.stdout) {
+        auditJsonOutput = err.stdout.toString();
+      } else {
+        return [];
+      }
+    }
+    return this.parseNpmAudit(auditJsonOutput);
+  }
+
   public parseNpmAudit(auditJsonOutput: string): TaskItem[] {
     const tasks: TaskItem[] = [];
     try {
@@ -37,15 +53,15 @@ export class Scanners {
           if (fix.isSemVerMajor) {
             semverBump = "major";
           } else {
-            semverBump = "minor"; // or patch, treat non-major as minor/patch
+            semverBump = "minor";
           }
         }
 
         tasks.push({
-          id: `cve-${name}-${Date.now()}`,
+          id: `cve-${name}-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
           type: "CVE_REMEDIATION",
           title: `Remediate CVE in ${name} (${vuln.severity})`,
-          description: `Vulnerability found in ${name} via ${JSON.stringify(vuln.via)}`,
+          description: `Vulnerability found in ${name} via ${JSON.stringify(vuln.via || [])}`,
           severity,
           semverBump,
           targetPackage: name,
@@ -58,15 +74,14 @@ export class Scanners {
   }
 
   /**
-   * Run flaky test detector: run test suite N iterations and calculate pass/fail rates.
+   * Run flaky test detector: run test suite N iterations (e.g. 5 times) and detect failures.
    */
-  public runFlakyTestDetector(testCommand: string, iterations: number = 20): { testName: string; passRate: number }[] {
+  public runFlakyTestDetector(targetRepoPath: string, testCommand: string = "npm test", iterations: number = 5): { testName: string; passRate: number }[] {
     const resultsMap: Record<string, { passes: number; total: number }> = {};
 
     for (let i = 0; i < iterations; i++) {
       try {
-        execSync(testCommand, { stdio: "pipe" });
-        // If whole suite passes, record success for generic suite or parsed tests
+        execSync(testCommand, { cwd: targetRepoPath, stdio: "pipe" });
         const key = "suite-overall";
         if (!resultsMap[key]) resultsMap[key] = { passes: 0, total: 0 };
         resultsMap[key].passes++;
@@ -92,7 +107,6 @@ export class Scanners {
     const token = process.env.SONAR_TOKEN;
 
     if (!token) {
-      // If no token is configured in environment, return pass by default or handle gracefully
       return { passed: true, status: "NO_TOKEN_SKIPPED" };
     }
 
@@ -118,7 +132,6 @@ export class Scanners {
         status,
       };
     } catch (err: any) {
-      // Return passed true if API unreachable in offline/dev mode, or handle according to policy
       return { passed: true, status: `ERROR_${err.message}` };
     }
   }

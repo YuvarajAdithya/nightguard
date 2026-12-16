@@ -7,9 +7,9 @@
   "scripts": {
     "build": "tsc",
     "test": "node --test --import tsx/esm test/**/*.test.ts",
-    "shift": "tsx src/index.ts",
-    "status": "tsx src/cli/status.ts",
-    "report": "tsx src/cli/report.ts"
+    "shift": "tsx src/cli.ts shift",
+    "status": "tsx src/cli.ts status",
+    "report": "tsx src/cli.ts report"
   },
   "dependencies": {
     "@future-agi/omega-core": "1.3.0",
